@@ -1086,8 +1086,15 @@ void aa_bt_tick(void)
         g_no_req_logged = 0;
     }
     g_was_active = active;
+    if (g_request[0] && !aa_bt_allowed(g_request, 0, 0)) {
+        g_request[0] = '\0';
+        g_held_log_at = 0;
+        g_request_lost = active && !g_waited;
+        puts("AA_BT_SERVICE_REQUEST_IGNORED reason=not-ticked-for-wireless");
+    }
     if (active && (waits || coming) && !g_waited) {
         g_waited = 1;
+        g_request_at = now;   /* one that cannot be answered in this tick has its 12 s from here */
         g_aa_again |= g_request_lost;
         g_request_lost = 0;
     }

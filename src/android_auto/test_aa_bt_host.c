@@ -593,6 +593,38 @@ static int runs(const struct wl_up* up)
     finish();
     unlink(AA_BT_PHONE_FILE);
 
+    /* the same while the iPhone's service is still being registered as the program begins to wait */
+    begin_passive(up);
+    unlink(NBT_BT_WAIT);
+    phone_asks("02:1A:2B:3C:4D:5F");
+    touch(AA_BT_ACTIVE_FILE);
+    until(&g_was_active, 1, 1000);
+    until(&g_aa_accepted, 1, 300);
+    g_request_at -= 25000;
+    g_iap_due = 1;
+    touch(NBT_BT_WAIT);
+    aa_bt_tick();
+    ok &= check(g_request[0] != '\0', "a slow start: still held while the iPhone's service is registered");
+    g_iap_due = 0;
+    ok &= check(until(&g_aa_accepted, 1, 1000), "... and answered after it");
+    finish();
+    unlink(AA_BT_PHONE_FILE);
+
+    /* unticked for wireless while its request is held: not connected any more */
+    g_waited = g_request_lost = 0;
+    begin_passive(up);
+    unlink(NBT_BT_WAIT);
+    phone_asks("02:1A:2B:3C:4D:5F");
+    touch(AA_BT_ACTIVE_FILE);
+    until(&g_was_active, 1, 1000);
+    unlink(AA_BT_TICK_DIR "/021a2b3c4d5f.on");
+    touch(NBT_BT_WAIT);
+    until(&g_aa_accepted, 1, 1000);
+    ok &= check(!g_aa_accepted && !g_request[0], "unticked while its request is held: let go");
+    touch(AA_BT_TICK_DIR "/021a2b3c4d5f.on");
+    finish();
+    unlink(AA_BT_PHONE_FILE);
+
     /* far too slow: let go, and the service made anew as soon as a program waits (the phone asks again then) */
     g_waited = g_request_lost = 0;
     begin_passive(up);
