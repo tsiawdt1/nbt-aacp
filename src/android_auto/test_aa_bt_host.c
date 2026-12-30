@@ -60,6 +60,7 @@ static int g_iap_opens, g_link_stays;          /* the iPhone's link opens (handl
 static volatile int g_closed, g_early;         /* handle 8 closed; a deregister came before that */
 static volatile int g_out, g_renewals, g_iap_out;   /* AAW is out; out and in again; NBTIAP taken out while running */
 static int g_coded, g_bad_list;                /* BTAS_IAP coded; a device list that cannot be read */
+static volatile int g_aa_quiet;                /* the connect for Android Auto gets no answer */
 static int g_2012;                             /* NBT_C12341I: a register with an empty uuidReg is refused */
 static volatile int g_own_uuid;                /* registers of the iPhone's service with the car's own UUID */
 static volatile int g_asks_first;              /* a phone asks before the iPhone's service is registered */
@@ -153,7 +154,7 @@ static void* wicome(void* arg)
             snprintf(g_aa_call_text, sizeof(g_aa_call_text), "%.250s", m);
             g_crashes += !g_tab[1];
             ++g_aa_accepted;
-            what = "BSS_USPP_Connect error=BSS_USPP_OK handle=7 ;";
+            what = g_aa_quiet ? NULL : "BSS_USPP_Connect error=BSS_USPP_OK handle=7 ;";
         } else if (strstr(m, "BSS_USPP_Disconnect handle=7")) {
             ++g_aa_let_go;
             what = "BSS_USPP_Disconnect result=BSS_USPP_OK ;";
@@ -570,6 +571,55 @@ static int runs(const struct wl_up* up)
     ok &= check(!g_no_aaw && !g_asks_first && !g_crashes, "asked at the start, AAW not registered: no connect for it");
     finish();
     unlink(AA_BT_PHONE_FILE);
+
+    /* wireless starts slowly: the request is still there when the first program waits, and its phone comes first */
+    begin_passive(up);
+    unlink(NBT_BT_WAIT);
+    phone_asks("02:1A:2B:3C:4D:5F");
+    touch(AA_BT_ACTIVE_FILE);
+    until(&g_was_active, 1, 1000);
+    g_request_at -= 25000;
+    aa_bt_tick();
+    ok &= check(g_request[0] != '\0', "a slow start: a request is held until the first program waits");
+    touch(NBT_BT_WAIT);
+    ok &= check(until(&g_aa_accepted, 1, 1000) && !g_iap_asked, "... and answered before the iPhone is asked");
+    unlink(NBT_BT_WAIT);
+    unlink(AA_BT_PHONE_FILE);
+    until(&g_aa_accepted, 2, 200);
+    phone_asks("02:1A:2B:3C:4D:5F");
+    g_request_at -= 13000;
+    aa_bt_tick();
+    ok &= check(!g_request[0], "... after that, in a session, 12 s as before");
+    finish();
+    unlink(AA_BT_PHONE_FILE);
+
+    /* far too slow: let go, and the service made anew as soon as a program waits (the phone asks again then) */
+    g_waited = g_request_lost = 0;
+    begin_passive(up);
+    unlink(NBT_BT_WAIT);
+    phone_asks("02:1A:2B:3C:4D:5F");
+    touch(AA_BT_ACTIVE_FILE);
+    until(&g_was_active, 1, 1000);
+    g_request_at -= 61000;
+    g_reg_next = now_ms() + 60000;
+    aa_bt_tick();
+    until(&g_renewals, 1, 300);
+    ok &= check(!g_request[0] && !g_renewals, "a start of over a minute: the request is let go");
+    touch(NBT_BT_WAIT);
+    ok &= check(until(&g_renewals, 1, 500), "... and the service made anew once a program waits");
+    finish();
+
+    /* the phone's connect takes its time, or it is gone */
+    g_aa_quiet = 1;
+    begin(up, 0, 0);
+    touch(NBT_BT_WAIT);
+    phone_asks("02:1A:2B:3C:4D:5F");
+    until(&g_aa_accepted, 1, 1000);
+    until(&g_iap_asked, 1, 7000);
+    ok &= check(g_aa_accepted == 1 && !g_iap_asked, "while Android Auto's connect is on its way no iPhone is asked");
+    ok &= check(until(&g_iap_asked, 1, 8000), "... for 10 s at most");
+    finish();
+    g_aa_quiet = 0;
 
     /* /dev/scp_pss is there before the stack answers */
     g_mute = 1;

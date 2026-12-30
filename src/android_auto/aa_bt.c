@@ -91,6 +91,12 @@
 #ifndef AA_BT_RENEW_MS
 #define AA_BT_RENEW_MS 30000   /* the registrations again; after a link of Android Auto's, from its end */
 #endif
+/* how long a phone's request is held: while a session runs, and at wireless's start until the first program waits (the
+ * picture decoder alone may take 10 s and more there, and no session can be running yet) */
+#define AA_BT_HOLD_MS 12000
+#define AA_BT_START_HOLD_MS 60000
+/* the iPhone is not asked while a phone that asked for Android Auto is being connected; so long at most, it may be gone */
+#define AA_BT_CONNECT_FIRST_MS 10000
 #ifndef AA_BT_FIRST_RENEW_MS
 #define AA_BT_FIRST_RENEW_MS (AA_BT_RENEW_MS < 4000 ? AA_BT_RENEW_MS : 4000)
 #endif
@@ -146,6 +152,8 @@ static char g_iap_address[64];            /* the phone g_iap_call is for */
 static char g_aa_hex[13];                 /* the phone aa_accept() connected, as 12 hex digits; "" = not understood */
 static char g_request[64];                /* a phone's request while the programs change over: its address, */
 static long long g_request_at;            /* and since when */
+static int g_waited;                      /* a program has waited for a phone since wireless started */
+static int g_request_lost;                /* a held request ran out before that: the service renewed once one waits */
 static long long g_held_log_at;           /* when AA_BT_SERVICE_REQUEST_HELD was last printed */
 static long long g_list_next, g_list_sent, g_reg_next, g_reclaim_next;
 static int g_list_bad;                    /* device lists asked for in a row that did not help */
@@ -904,6 +912,8 @@ static void iap_ask(char phones[][64], int count)
     char address[64] = "";
     int i;
     pthread_mutex_lock(&g_m);
+    if (g_aa_call >= 0 && now - g_aa_call_at < AA_BT_CONNECT_FIRST_MS)
+        count = 0;
     for (i = 0; i < count && !address[0] && g_iap_call < 0 && g_iap_handle < 0 && !g_prep.kind; ++i)
         if (now >= ask_of(phones[i])->next)
             snprintf(address, sizeof(address), "%s", phones[i]);
@@ -1069,19 +1079,27 @@ void aa_bt_tick(void)
         memset(g_asks, 0, sizeof(g_asks));   /* the asks that failed before the cable don't count */
         g_list_next = g_list_sent = g_list_bad = 0;
         g_aa_again = !g_request[0];
-        g_request_at = now;   /* its 12 s from here: the program that answers starts now */
+        g_request_at = now;   /* its time from here: the program that answers starts now */
+        g_waited = g_request_lost = 0;
         g_iap_due = !g_iap_ours;
         g_no_req_since = 0;
         g_no_req_logged = 0;
     }
     g_was_active = active;
+    if (active && (waits || coming) && !g_waited) {
+        g_waited = 1;
+        g_aa_again |= g_request_lost;
+        g_request_lost = 0;
+    }
     if (g_request[0]) {
         if (active && !g_iap_due && (waits || coming))
             snprintf(request, sizeof(request), "%s", g_request);
-        else if (now - g_request_at > 12000) {
+        else if (now - g_request_at > (active && !g_waited ? AA_BT_START_HOLD_MS : AA_BT_HOLD_MS)) {
             g_request[0] = '\0';
             g_held_log_at = 0;
-            puts("AA_BT_SERVICE_REQUEST_IGNORED reason=session-active");
+            g_request_lost = active && !g_waited;
+            puts(g_request_lost ? "AA_BT_SERVICE_REQUEST_IGNORED reason=no-program-waited"
+                                : "AA_BT_SERVICE_REQUEST_IGNORED reason=session-active");
         }
     }
     up = g_up.ssid[0] != 0;
